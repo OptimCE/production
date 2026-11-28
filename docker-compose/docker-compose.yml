@@ -186,6 +186,11 @@ services:
       - ./nginx/conf-template.d:/config
       - ./nginx/conf.d:/output
     entrypoint: /bin/sh
+    # MINIO_PUBLIC_HOST is the host of MINIO_PUBLIC_ENDPOINT: the https template
+    # serves MinIO under exactly the name the file and export links are signed
+    # for. It used to be `s3.` + DOMAIN_HOST, and a MINIO_PUBLIC_ENDPOINT on any
+    # other name (s3.example.be next to app.example.be) fell to the app's server
+    # block, which answers 404 for a .zip. Empty: `s3.` + DOMAIN_HOST, as before.
     command:
       - "-c"
       - |
@@ -194,6 +199,9 @@ services:
         else
           cp /config/default-http.template.conf /tmp/template.conf;
         fi
+        MINIO_PUBLIC_HOST=$$(printf '%s' "$$MINIO_PUBLIC_ENDPOINT" | sed -e 's#^[A-Za-z][A-Za-z0-9+.-]*://##' -e 's#[/:?].*##');
+        [ -n "$$MINIO_PUBLIC_HOST" ] || MINIO_PUBLIC_HOST="s3.$$DOMAIN_HOST";
+        export MINIO_PUBLIC_HOST;
         envsubst < /tmp/template.conf | sed 's/§/$/g' > /output/default.conf
 
   crm-frontend-config:
@@ -943,7 +951,8 @@ services:
       - EXPORT_STORAGE_ACCESS_KEY=export-crm
       - EXPORT_STORAGE_SECRET_KEY=${EXPORT_CRM_SECRET}
       # Download links are signed with export-download, which may only read
-      # archives/, for MinIO AS THE BROWSER REACHES IT (the s3.<domain> vhost):
+      # archives/, for MinIO AS THE BROWSER REACHES IT (its own vhost, the host of
+      # MINIO_PUBLIC_ENDPOINT, rendered by nginx-config):
       # signing makes no network call. https, or the browser blocks the
       # download from the https app. Either key empty: every download is a
       # 503 35008, with no boot log.
