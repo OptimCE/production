@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed (MinIO's public name)
+
+- **nginx serves MinIO under the host of `MINIO_PUBLIC_ENDPOINT`**, no longer always under
+  `s3.` + `DOMAIN_HOST`. With `MINIO_PUBLIC_ENDPOINT=https://s3.example.be` next to
+  `DOMAIN_HOST=app.example.be`, every signed link (documents, data export downloads) went to
+  the app's server block and answered 404. `nginx-config` derives `MINIO_PUBLIC_HOST` from it;
+  an empty endpoint keeps the old name. Rollout: re-run the init profile (or `start`), then
+  reload nginx. The name must have its DNS record and be covered by the web certificate.
+
 ### Added (the data export, RGPD art. 15 and 20; the public directory contact)
 
 Deploy order, the `.env` keys and the checks: README, "Data export".

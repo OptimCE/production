@@ -328,7 +328,9 @@ Then, with an editor, `EXPORT_SERVICES`: exactly the services that run here. One
 listed but never answers fails every export after 3 × 30 minutes; one that runs but is not
 listed is silently missing from every archive.
 
-**The download host.** `MINIO_PUBLIC_ENDPOINT` must be `https://s3.<domain>`: the links are
+**The download host.** `MINIO_PUBLIC_ENDPOINT` must be `https://` and a name of its own, such as
+`https://s3.<domain>`: nginx serves MinIO under exactly that host (since 2026-11-29; before,
+always `s3.` + `DOMAIN_HOST`), and the links are
 signed for it, and a browser blocks an http download started from the https app. The web
 certificate must cover that name (`certbot certificates`); to add it:
 
