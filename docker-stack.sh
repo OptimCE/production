@@ -27,6 +27,8 @@ Commands:
     pull        Pull every image, the migrator's included; stops nothing
     migrate     Apply pending database migrations, then re-converge the grants
     verify      Prove the database isolation and the CRM grant matrix
+    sync-realm  Apply the kc-admin-api scope and the social login providers
+                (AUTH_IDP_* in .env) to the running Keycloak realm
     survey-ean  Report every stored EAN that is not 18 digits (read-only)
     mqtt-cert   Issue the MQTT broker's certificate (once; needs the DNS record)
     renew-certs Renew every certificate due, reload nginx and the broker (cron)
@@ -136,6 +138,30 @@ start_stack() {
 
     start_signature
     start_live_data
+    sync_realm
+}
+
+sync_realm() {
+    # LAST, and loud. --import-realm skips a realm that already exists, so this
+    # one-shot is what brings the live realm in line (keycloak-realm-sync in the
+    # compose file): the kc-admin-api scope crm-backend's service account needs
+    # since Keycloak 26.8.2, and the optional social login providers.
+    #
+    # Everything is already up when it runs, so a failure takes nothing down -
+    # but it is reported and the command exits non-zero: without the scope,
+    # every community creation, rename or role change fails with a 401 from
+    # Keycloak's admin API, behind an otherwise healthy site.
+    echo "Syncing the Keycloak realm (admin API scope, social login providers)..."
+    if ! compose -f "$COMPOSE_FILE" --profile realm-sync --env-file "$ENV_FILE" \
+        run --rm -T keycloak-realm-sync; then
+        echo
+        echo "ERROR: the Keycloak realm sync failed (see above). The platform is up, but"
+        echo "  until it succeeds crm-backend cannot create or change communities in Keycloak."
+        echo "  Usual cause: KEYCLOAK_SYNC_ADMIN_USERNAME/PASSWORD (default: admin and"
+        echo "  KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD) is not a working master-realm administrator."
+        echo "  Fix ${ENV_FILE}, then: ./docker-stack.sh sync-realm"
+        exit 1
+    fi
 }
 
 start_signature() {
@@ -537,6 +563,10 @@ main() {
             ;;
         survey-ean)
             survey_ean
+            ;;
+        sync-realm)
+            check_docker_service
+            sync_realm
             ;;
         mqtt-cert)
             mqtt_cert

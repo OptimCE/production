@@ -215,14 +215,22 @@ services:
       - < /config/config.template.json > /config/config.json
 
 
+  # Downloads FIRST, then removes every other version: providers/ is a host
+  # directory, so the 1.0.0 jar of the previous release would otherwise stay
+  # next to the new one and register the same provider id twice. A failed
+  # download leaves the old jar in place rather than none at all.
   keycloak-group-id-mapper:
     profiles: ["init"]
     image: alpine/curl:latest
+    entrypoint: /bin/sh
     command:
-      - "-fL"
-      - "https://github.com/OptimCE/kc-groupid-mapper/releases/download/v0.0.1/kc-groupid-mapper-1.0.0.jar"
-      - "-o"
-      - "/data/kc-groupid-mapper-1.0.0.jar"
+      - "-c"
+      - |
+        set -eu
+        JAR=kc-groupid-mapper-1.0.1.jar
+        curl -fsSL "https://github.com/OptimCE/kc-groupid-mapper/releases/download/v1.0.1/$$JAR" -o "/data/$$JAR.part"
+        mv "/data/$$JAR.part" "/data/$$JAR"
+        find /data -maxdepth 1 -name 'kc-groupid-mapper-*.jar' ! -name "$$JAR" -exec rm -f {} +
     volumes:
       - ./keycloak/providers:/data:z
     restart: on-failure
@@ -242,7 +250,7 @@ services:
         WORK=$$(mktemp -d)
         JAR=/data/keycloak-theme-for-kc-all-other-versions.jar
         curl -fsSL \
-          https://github.com/OptimCE/optimce-keycloak-theme/releases/download/v0.0.4/keycloak-theme-for-kc-all-other-versions.jar \
+          https://github.com/OptimCE/optimce-keycloak-theme/releases/download/v0.1.0/keycloak-theme-for-kc-all-other-versions.jar \
           -o "$$WORK/src.jar"
         mkdir -p "$$WORK/unpacked"
         cd "$$WORK/unpacked"
@@ -625,7 +633,11 @@ services:
 
   keycloak:
     profiles: ["backend"]
-    image: quay.io/keycloak/keycloak:26.5.5@sha256:a7b0cb7a43a1235a61872883414d3f1d9a3ceac9df6e5907bd12202778a6265c
+    # Same digest as keycloak-realm-sync below: bump both together. 26.8.2 is the
+    # first image with the patched JDK 21.0.13.1 (CVE-2026-114938, "Java4Shell").
+    # Keycloak migrates its database at boot and has NO downgrade: back up first
+    # (README, "Upgrading Keycloak").
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     restart: unless-stopped
     command:
       - "start"
@@ -637,7 +649,6 @@ services:
     environment:
       - KC_BOOTSTRAP_ADMIN_USERNAME=admin
       - KC_BOOTSTRAP_ADMIN_PASSWORD=${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD}
-      - KEYCLOAK_IMPORT=/opt/keycloak/data/import/prod-config.json
       - KC_DB=postgres
       - KC_DB_URL=jdbc:postgresql://keycloak-db:5432/keycloak
       - KC_DB_USERNAME=postgres
@@ -657,7 +668,30 @@ services:
       keycloak-db:
         condition: service_healthy
 
-
+  # One-shot that applies to the RUNNING realm what --import-realm cannot (it
+  # skips a realm that already exists, which is why the auth_time/acr mappers
+  # had to be added by hand): the kc-admin-api default scope on optimce-backend
+  # - since 26.8.2 the admin REST API refuses a token without it, so
+  # crm-backend could no longer create a community - and the optional Google /
+  # Microsoft / Facebook login providers, read from the AUTH_IDP_* variables in
+  # .env. Idempotent; a vendored copy of the monorepo's
+  # keycloak/realm-sync/sync-realm.sh (keep them byte-identical).
+  #
+  # Its own profile, so `up` never starts it: docker-stack.sh runs it with
+  # `run --rm` as the last step of `start`, and `docker-stack.sh sync-realm`
+  # runs it alone. No depends_on (keycloak is in `backend`): it waits for
+  # Keycloak itself, up to 180 s.
+  keycloak-realm-sync:
+    profiles: ["realm-sync"]
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    entrypoint: ["/bin/bash", "/sync/sync-realm.sh"]
+    env_file:
+      - .env
+    volumes:
+      - ./keycloak/realm-sync:/sync:ro
+    networks:
+      - keycloak
+    restart: "no"
 
   keycloak-healthcheck:
     profiles: ["backend"]

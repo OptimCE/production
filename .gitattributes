@@ -24,3 +24,7 @@ docker-compose/minio/**           text eol=lf
 
 # Mounted into the NATS container.
 docker-compose/nats/**            text eol=lf
+
+# Run by bash inside the Keycloak image (keycloak-realm-sync): a CRLF script
+# dies on `$'\r': command not found`.
+docker-compose/keycloak/realm-sync/** text eol=lf

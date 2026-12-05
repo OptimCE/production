@@ -8,6 +8,37 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed (Keycloak 26.8.2; optional social login)
+
+Deploy order, checks and rollback: README, "Upgrading Keycloak". Keycloak
+migrates its database at boot and cannot go back: take the dump first.
+
+- **Keycloak 26.5.5 → 26.8.2** (`quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e…`):
+  the first image whose JDK (21.0.13.1) fixes CVE-2026-114938 ("Java4Shell").
+  `KEYCLOAK_IMPORT` dropped (nothing reads it).
+- **Mapper 1.0.0 → 1.0.1** (built against the 26.8.2 SPI, release `v1.0.1`).
+  `keycloak-group-id-mapper` now downloads to a temp name, then removes every
+  other `kc-groupid-mapper-*.jar` from `keycloak/providers/`: two versions there
+  would register the same provider id twice.
+- **Theme v0.0.4 → v0.1.0**: Keycloakify 11.16.4, the theme is natively named
+  `optimce` (the rename in `keycloak-optimce-theme` is now a no-op), and the
+  login page renders the realm's enabled social login providers.
+
+### Added
+
+- **`keycloak-realm-sync`** (profile `realm-sync`, last step of `start`, and
+  `./docker-stack.sh sync-realm`): runs the vendored
+  `keycloak/realm-sync/sync-realm.sh` in the Keycloak image against the live
+  realm. It attaches the `kc-admin-api` default scope to `optimce-backend` -
+  **required**: since 26.8.2 the admin API answers 401 without it, and
+  crm-backend could no longer create or change a community - and creates,
+  updates or disables the Google / Microsoft / Facebook providers from the new,
+  optional `AUTH_IDP_*` keys. It also gives the realm the display name
+  "OptimCE" when it has none (the login pages were titled "optimce-realm"); a
+  name set in the console is kept. It logs in as a master administrator
+  (`KEYCLOAK_SYNC_ADMIN_USERNAME` / `KEYCLOAK_SYNC_ADMIN_PASSWORD`, defaulting
+  to `admin` / `KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD`). No `.env` key is required.
+
 ### Fixed (MinIO's public name)
 
 - **nginx serves MinIO under the host of `MINIO_PUBLIC_ENDPOINT`**, no longer always under
