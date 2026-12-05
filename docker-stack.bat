@@ -63,6 +63,12 @@ if /i "%COMMAND%"=="survey-ean" (
     call :survey_ean
     exit /b !errorlevel!
 )
+if /i "%COMMAND%"=="sync-realm" (
+    call :check_docker_service
+    if errorlevel 1 exit /b 1
+    call :sync_realm
+    exit /b !errorlevel!
+)
 if /i "%COMMAND%"=="mqtt-cert" (
     call :mqtt_cert
     exit /b !errorlevel!
@@ -89,6 +95,8 @@ echo   restart     Pull images (optional), then stop, then start
 echo   pull        Pull every image, the migrator's included; stops nothing
 echo   migrate     Apply pending database migrations, then re-converge the grants
 echo   verify      Prove the database isolation and the CRM grant matrix
+echo   sync-realm  Apply the kc-admin-api scope and the social login providers
+echo               (AUTH_IDP_* in .env) to the running Keycloak realm
 echo   survey-ean  Report every stored EAN that is not 18 digits (read-only)
 echo   mqtt-cert   Issue the MQTT broker's certificate (once; needs the DNS record)
 echo   renew-certs Renew every certificate due, reload nginx and the broker
@@ -201,6 +209,24 @@ if errorlevel 1 exit /b 1
 
 call :start_signature
 call :start_live_data
+call :sync_realm
+exit /b !errorlevel!
+
+rem LAST, and loud - see sync_realm in docker-stack.sh. Everything is up when it
+rem runs; without the kc-admin-api scope crm-backend cannot create or change a
+rem community in Keycloak (401 from the admin API).
+:sync_realm
+echo Syncing the Keycloak realm (admin API scope, social login providers)...
+%DOCKER_COMPOSE_CMD% -f "%COMPOSE_FILE%" --profile realm-sync --env-file "%ENV_FILE%" run --rm -T keycloak-realm-sync
+if errorlevel 1 (
+    echo.
+    echo ERROR: the Keycloak realm sync failed ^(see above^). The platform is up, but
+    echo   until it succeeds crm-backend cannot create or change communities in Keycloak.
+    echo   Usual cause: KEYCLOAK_SYNC_ADMIN_USERNAME/PASSWORD ^(default: admin and
+    echo   KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD^) is not a working master-realm administrator.
+    echo   Fix %ENV_FILE%, then: docker-stack.bat sync-realm
+    exit /b 1
+)
 exit /b 0
 
 :start_signature

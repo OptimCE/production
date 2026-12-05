@@ -93,6 +93,7 @@ them into their final form (`prod-config.json`, `config.json`,
 ./docker-stack.sh migrate         # Apply pending migrations, then re-converge grants
 ./docker-stack.sh migrate --dry-run  # Report what is pending, change nothing
 ./docker-stack.sh verify          # Prove database isolation and the CRM grants
+./docker-stack.sh sync-realm      # Apply the kc-admin-api scope + social login providers to the live realm
 ./docker-stack.sh survey-ean      # Report stored EANs that are not 18 digits (read-only)
 ./docker-stack.sh mqtt-cert       # Issue the MQTT broker's certificate, once (needs its DNS record)
 ./docker-stack.sh renew-certs     # Renew every certificate due; reload nginx and the broker (cron)
@@ -378,6 +379,119 @@ cannot be provisioned, so look:
 **Going back.** Migrations 21 and 22 only add two tables and two nullable columns: the
 previous crm-backend image runs on them unchanged.
 
+## Keycloak
+
+### The realm sync
+
+`--import-realm` creates the realm on an empty `keycloak-db` and **skips it
+otherwise**, so nothing added to `prod-config.template.json` ever reaches the
+live realm. `keycloak-realm-sync` (profile `realm-sync`, the last step of
+`start`, or `./docker-stack.sh sync-realm` alone) applies what the live realm
+needs, idempotently:
+
+- the `kc-admin-api` default scope on `optimce-backend`. Since Keycloak 26.8.2
+  the admin REST API refuses a token whose audience lacks it (401), and neither
+  the upgrade nor an import attaches it to a custom client. Without it,
+  crm-backend cannot create, rename or delete a community, nor change a role.
+- the optional social login providers, from the `AUTH_IDP_*` keys in `.env`.
+- the realm's display name, "OptimCE", only when it has none: Keycloak
+  otherwise titles every login page and email with the technical name
+  `optimce-realm`. A name set in the console is kept.
+
+It logs in as a **master** realm administrator: `admin` with
+`KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD` by default, or
+`KEYCLOAK_SYNC_ADMIN_USERNAME` / `KEYCLOAK_SYNC_ADMIN_PASSWORD`. A failure is
+reported and `start` exits non-zero, after everything else is up.
+
+### Social login (optional)
+
+Google, Microsoft and Facebook appear on the login page only when both their
+`AUTH_IDP_<NAME>_CLIENT_ID` and `AUTH_IDP_<NAME>_CLIENT_SECRET` are set in
+`.env` (block "Social login" of `.env.example`). Register this redirect URI with
+each provider:
+
+```text
+https://<your domain>/keycloak/realms/optimce-realm/broker/<google|microsoft|facebook>/endpoint
+```
+
+Then `./docker-stack.sh sync-realm`. Emptying both values disables the provider
+(it is never deleted, so the accounts linked to it survive). A social sign-in
+whose email matches an existing account is only linked after the user enters
+that account's password. Google addresses are trusted as verified; Microsoft and
+Facebook addresses are not.
+
+Step-up logins (document signing, data export) go back through the provider for
+a social account. Microsoft asks for its password again on signing (Keycloak
+passes `prompt=login` on); the export step-up takes one click while the user is
+still signed in there. Google shows its account chooser (one click while the
+user is still signed in there): it refuses `prompt=login` and ignores `max_age`,
+so the sync sets `select_account` on the Google provider and every Google
+sign-in shows the chooser. Facebook supports
+neither: one click while the user is signed in there.
+
+### Upgrading Keycloak (26.5.5 → 26.8.2)
+
+Why now: the 26.5.5 image ships a JDK with CVE-2026-114938 ("Java4Shell"), a
+pre-authentication remote code execution on CPUs with `avx512vbmi`. Check the
+host with `grep -m1 '^flags' /proc/cpuinfo | grep -qw avx512vbmi && echo EXPOSED`.
+Until the upgrade is done, an exposed host can add
+`JAVA_OPTS_APPEND=-XX:-UseBASE64Intrinsics` to the `keycloak` environment.
+
+Keycloak migrates its database when it boots, and **there is no downgrade**: the
+only way back is the dump taken before.
+
+1. Check that the two releases this compose file downloads exist (both must
+   answer 200):
+
+   ```bash
+   curl -fsIL -o /dev/null -w '%{http_code}\n' https://github.com/OptimCE/optimce-keycloak-theme/releases/download/v0.1.0/keycloak-theme-for-kc-all-other-versions.jar
+   curl -fsIL -o /dev/null -w '%{http_code}\n' https://github.com/OptimCE/kc-groupid-mapper/releases/download/v1.0.1/kc-groupid-mapper-1.0.1.jar
+   ```
+
+2. `git pull`, then `./docker-stack.sh pull` (the platform keeps running).
+3. Take a Keycloak dump you can name (`stop` takes one too):
+
+   ```bash
+   docker compose -f docker-compose/docker-compose.yml --env-file docker-compose/.env --profile backup run --rm keycloak-db-backup
+   ls -l docker-compose/backups/keycloak_*.sql | tail -1
+   ```
+
+4. `./docker-stack.sh restart --no-pull`. The init profile replaces the mapper
+   jar (the 1.0.0 one is removed) and the theme jar; Keycloak 26.8.2 migrates
+   the database; the realm sync runs last.
+5. Check:
+   - `docker compose -f docker-compose/docker-compose.yml --env-file docker-compose/.env logs keycloak | grep -E 'migrated realm|ERROR|started in'`
+     shows `migrated realm optimce-realm to 26.8.2`, no ERROR, `Keycloak 26.8.2 … started`.
+   - the sync summary reads `kc-admin-api scope : attached to optimce-backend`
+     (or `present on` when re-run).
+   - `ls docker-compose/keycloak/providers/` holds ONE `kc-groupid-mapper-1.0.1.jar`
+     and the theme jar.
+   - the login page renders with the OptimCE theme, a user signs in, and an
+     administrator can create a test community (that call is the one the scope
+     unblocks).
+   - The realm already had the `auth_time` and `acr` mappers added by hand; the
+     upgrade keeps them.
+
+Rollback (only before anyone has used the new version, or accept losing what
+they did since the dump):
+
+```bash
+./docker-stack.sh stop
+git checkout <previous commit>            # 26.5.5 digest, mapper 1.0.0, theme v0.0.4
+compose="docker compose -f docker-compose/docker-compose.yml --env-file docker-compose/.env --profile backend"
+$compose up -d keycloak-db
+$compose exec -T keycloak-db psql -U postgres -d postgres -c 'DROP DATABASE keycloak WITH (FORCE)' -c 'CREATE DATABASE keycloak'
+$compose exec -T keycloak-db psql -U postgres -d keycloak -v ON_ERROR_STOP=1 < docker-compose/backups/keycloak_<timestamp>.sql
+./docker-stack.sh start --no-pull
+```
+
+Rehearsed on the dev data on 2026-11-29: migration 26.5.5 → 26.8.2, the realm
+sync, a restore of a plain-SQL dump into an empty database, and 26.5.5 booting
+on it again. Users, credentials, groups, memberships, roles, clients and the
+signing keys came through byte-identical; the migration only adds
+configuration (the `kc-admin-api` and `AuthnContextClassRef` scopes, the
+organization admin roles, two client-registration policies).
+
 ## Automatic Backups
 
 Backups run automatically before `stop` or `restart`. `db-backup` dumps every
@@ -441,6 +555,7 @@ published images, so they must be kept in sync when the corresponding service ch
 | `docker-compose/schemas/live_data_local.sql` | `live-data/scripts/sql/schema.sql` | `postgres-init`, applied only to an **empty** `live_data_local` — it embodies `schema_version` 4, which the live-data image's readiness check compares against |
 | `docker-compose/minio/export/` | monorepo `minio/export/` (byte-identical, LF) | `minio-init`: the data export's `exports` bucket, lifecycle and MinIO accounts (`provision.sh`, bash) |
 | `docker-compose/mosquitto/mosquitto.conf` | monorepo `mosquitto/config/mosquitto.conf`, **except the listeners** (production adds the TLS one through `include_dir`) | `mosquitto` |
+| `docker-compose/keycloak/realm-sync/sync-realm.sh` | monorepo `keycloak/realm-sync/sync-realm.sh` (byte-identical, LF) | `keycloak-realm-sync`: the kc-admin-api scope and the social login providers on the live realm |
 
 The files under `docker-compose/schemas/` are disaster-recovery baselines, not
 migrations: `postgres-init` applies one only when its database has no table at
