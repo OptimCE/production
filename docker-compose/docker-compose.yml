@@ -2639,23 +2639,6 @@ volumes:
   postgres_data:
   keycloak_db_data:
 
-  # ---------------------------------------------------------------------------
-  # PRE-CONSOLIDATION DATA. Retained deliberately, not leftovers.
-  #
-  # These six volumes hold the databases as they were before the consolidation.
-  # They are the rollback: `git checkout <previous-commit>` restores the six
-  # per-database services, which find their data exactly where they left it.
-  #
-  # While the rollback window is open, do NOT run `docker compose down -v` and do
-  # NOT run `docker volume prune`. Remove these declarations in a follow-up
-  # commit once the window closes and the volumes have had a final snapshot.
-  # ---------------------------------------------------------------------------
-  crm_db_data:
-  allocation_key_db_data:
-  simulation_key_db_data:
-  news_board_db_data:
-  billing_db_data:
-
   minio_data:
   nats_data:
   krakend_config:

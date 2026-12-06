@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Removed (the pre-consolidation volumes)
+
+- The declarations of `crm_db_data`, `allocation_key_db_data`,
+  `simulation_key_db_data`, `news_board_db_data` and `billing_db_data`, kept
+  as the rollback of the database consolidation. No service has used them
+  since, and every CRM migration since then ran on the unified instance only,
+  so they could no longer roll anything back. Removing a declaration does not
+  delete the volume: on a host that still has them, archive them first, then
+  `docker volume rm docker-compose_<name>`.
+
 ### Changed (Keycloak 26.8.2; optional social login)
 
 Deploy order, checks and rollback: README, "Upgrading Keycloak". Keycloak
