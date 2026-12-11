@@ -27,7 +27,7 @@ Commands:
     pull        Pull every image, the migrator's included; stops nothing
     migrate     Apply pending database migrations, then re-converge the grants
     verify      Prove the database isolation and the CRM grant matrix
-    sync-realm  Apply the kc-admin-api scope and the social login providers
+    sync-realm  Apply the kc-admin-api scope, the social login providers and Keycloak's SMTP
                 (AUTH_IDP_* in .env) to the running Keycloak realm
     survey-ean  Report every stored EAN that is not 18 digits (read-only)
     mqtt-cert   Issue the MQTT broker's certificate (once; needs the DNS record)

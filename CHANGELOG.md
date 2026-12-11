@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed ("forgot password")
+
+- **Users can reset their password.** The switch was off on the live realm: the
+  realm template turned it on in July, after the realm was created, and an
+  import skips an existing realm. `keycloak-realm-sync` now writes Keycloak's
+  SMTP server and the switch from the new `KEYCLOAK_SMTP_*` keys. **Add them to
+  `.env`** (README, "Forgot password": Brevo's SMTP relay, an SMTP key, not the
+  API key), then run `./docker-stack.sh sync-realm`. Without them nothing changes.
+  With them, linking a social account to an existing one goes through an emailed
+  link instead of that account's password.
+- **Keycloak's emails look like the app's.** Theme v0.1.0 → **v0.2.0**, which
+  adds an email theme. `keycloak-optimce-theme` must declare it when it rewrites
+  `META-INF/keycloak-themes.json` (`"types":["login","email"]`), or Keycloak
+  ignores it. Rollout: run that one-shot, restart Keycloak, `sync-realm`.
+  The app's emails get the same logo and green with the next notification-dispatch
+  image. Their logo is `<DOMAIN>/email/logo.png`: deploy crm-frontend first.
+
 ### Removed (the pre-consolidation volumes)
 
 - The declarations of `crm_db_data`, `allocation_key_db_data`,

@@ -95,7 +95,7 @@ echo   restart     Pull images (optional), then stop, then start
 echo   pull        Pull every image, the migrator's included; stops nothing
 echo   migrate     Apply pending database migrations, then re-converge the grants
 echo   verify      Prove the database isolation and the CRM grant matrix
-echo   sync-realm  Apply the kc-admin-api scope and the social login providers
+echo   sync-realm  Apply the kc-admin-api scope, the social login providers and Keycloak's SMTP
 echo               (AUTH_IDP_* in .env) to the running Keycloak realm
 echo   survey-ean  Report every stored EAN that is not 18 digits (read-only)
 echo   mqtt-cert   Issue the MQTT broker's certificate (once; needs the DNS record)
