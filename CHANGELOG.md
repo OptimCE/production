@@ -18,6 +18,21 @@ and this project adheres to
   delete the volume: on a host that still has them, archive them first, then
   `docker volume rm docker-compose_<name>`.
 
+### Added (a rate limit on password reset emails)
+
+- **nginx, Keycloak's "forgot password" form:** ten resets at once per client
+  address, then one a minute, answered **429** beyond. Each one sends a real email
+  through the Brevo account of the notifications, and the form is public. Only the
+  `POST` of `/keycloak/realms/<realm>/login-actions/reset-credentials` is counted,
+  the one request that sends (checked on Keycloak 26.8.2). The login page, its
+  assets, the tokens and opening the form are not limited.
+- It slows one address down to about 1 400 emails a day; it does not stop a flood
+  from many addresses.
+- **Before relying on it, check the address nginx sees**, as for the API limit
+  below: if every client shows up with one 172.x address, ten resets and then one a
+  minute is the whole platform's allowance. Rollout: re-run `nginx-config`, then
+  `nginx -t` and `nginx -s reload` in the reverse proxy.
+
 ### Changed (Keycloak 26.8.2; optional social login)
 
 Deploy order, checks and rollback: README, "Upgrading Keycloak". Keycloak
