@@ -91,7 +91,7 @@ them into their final form (`prod-config.json`, `config.json`,
 ./docker-stack.sh restart         # Pull, stop, start (triggers automatic backup)
 ./docker-stack.sh pull            # Pull every image, the migrator's included; stops nothing
 ./docker-stack.sh migrate         # Apply pending migrations, then re-converge grants
-./docker-stack.sh migrate --dry-run  # Report what is pending, change nothing
+./docker-stack.sh migrate --dry-run  # Report what is pending, change nothing (Postgres must be up)
 ./docker-stack.sh verify          # Prove database isolation and the CRM grants
 ./docker-stack.sh sync-realm      # Apply the kc-admin-api scope + social login providers + SMTP to the live realm
 ./docker-stack.sh survey-ean      # Report stored EANs that are not 18 digits (read-only)
@@ -141,7 +141,7 @@ The `migration` profile must be combined with `backend`, since the migrator depe
 
 ```bash
 docker compose --profile backend --profile migration pull optimce-migrator
-docker compose --profile backend --profile migration run --rm optimce-migrator --dry-run
+docker compose --profile backend --profile migration run --rm --no-deps optimce-migrator --dry-run   # with --dry-run: stops here
 docker compose --profile backend --profile migration run --rm optimce-migrator
 docker compose --profile backend run --rm postgres-init
 ```
@@ -579,6 +579,7 @@ published images, so they must be kept in sync when the corresponding service ch
 | Path | Source | Consumed by |
 |------|--------|-------------|
 | `docker-compose/reference/regulators.json` | monorepo `reference/regulators.json` | `crm-backend`, `billing`, `billing-worker` (mounted read-only at `/app/reference`) |
+| `docker-compose/reference/key-rules.json` | monorepo `reference/key-rules.json` | `crm-backend` (read beside `regulators.json`), `allocation-key-generation-worker`, `simulation-key-worker`: none of the three starts without it |
 | `docker-compose/schemas/crm_db.sql` | monorepo `crm-backend/database_script/init.sql` | `postgres-init`, applied only to an **empty** database |
 | `docker-compose/schemas/<annexe>.sql` | each annexe's `scripts/sql/schema.sql` | `postgres-init`, applied only to an **empty** database |
 | `docker-compose/document-templates/billing/` | `billing/document-templates/billing/` | seeded into the `optimce-templates` bucket by `minio-init` |

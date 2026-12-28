@@ -450,9 +450,16 @@ echo Migrations applied and grants converged. Run docker-stack.bat verify next.
 exit /b 0
 
 :migrate_dry_run
+rem --no-deps: without it compose starts the finished postgres-init again, and a
+rem report would change the grants (one release WITHDRAWS a privilege the old
+rem images still use). So postgres must already be up.
 echo Reporting pending migrations (nothing will be applied)...
-%DOCKER_COMPOSE_CMD% -f "%COMPOSE_FILE%" --profile backend --profile migration --env-file "%ENV_FILE%" run --rm optimce-migrator --dry-run
-exit /b %errorlevel%
+%DOCKER_COMPOSE_CMD% -f "%COMPOSE_FILE%" --profile backend --profile migration --env-file "%ENV_FILE%" run --rm --no-deps optimce-migrator --dry-run
+if not errorlevel 1 exit /b 0
+echo.
+echo The report FAILED. It starts nothing: if postgres is down, start it first
+echo (compose --profile backend up -d postgres).
+exit /b 1
 
 :parse_migrate_options
 if "%~1"=="" exit /b 0

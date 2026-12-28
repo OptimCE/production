@@ -444,9 +444,19 @@ migrate_stack() {
     fi
 
     if [ "$MIGRATE_DRY_RUN" = true ]; then
+        # --no-deps: without it compose starts the finished postgres-init again, and
+        # a report would change the grants (one release WITHDRAWS a privilege the
+        # old images still use). So postgres must already be up.
         echo "Reporting pending migrations (nothing will be applied)..."
+        local dry_status=0
         compose -f "$COMPOSE_FILE" --profile backend --profile migration --env-file "$ENV_FILE" \
-            run --rm optimce-migrator --dry-run
+            run --rm --no-deps optimce-migrator --dry-run || dry_status=$?
+        if [ "$dry_status" -ne 0 ]; then
+            echo
+            echo "The report FAILED (exit ${dry_status}). It starts nothing: if postgres is down,"
+            echo "start it first (compose --profile backend up -d postgres)."
+            exit "$dry_status"
+        fi
         return
     fi
 

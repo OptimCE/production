@@ -179,7 +179,7 @@ done
 
 echo
 echo '   ... and each narrow grant absent from every role that must not have it'
-for role in simulation_key_svc news_board_svc billing_svc administrative_document_svc live_data_svc notification_dispatch_svc $SIGNATURE_ROLE; do
+for role in allocation_key_svc simulation_key_svc news_board_svc billing_svc administrative_document_svc live_data_svc notification_dispatch_svc $SIGNATURE_ROLE; do
     pw=$(pw_for "$role")
     run fail "$role" "$pw" crm_db \
         "INSERT INTO allocation_key (name, description, id_community) VALUES ('_verify', '_verify', 1)" \
@@ -263,7 +263,7 @@ if crm_table_exists regulatory_link_status; then
             "$role UPDATE regulatory_link_status.regulatory_status"
     done
     ad_pw=$(pw_for administrative_document_svc)
-    for column in id_community id_sharing_operation subject_type subject_ref id_dossier_origin created_at; do
+    for column in id_community id_sharing_operation subject_type subject_ref id_dossier_origin episode_no created_at; do
         run fail administrative_document_svc "$ad_pw" crm_db \
             "UPDATE regulatory_link_status SET $column = $column WHERE id = -1" \
             "administrative_document_svc UPDATE regulatory_link_status.$column"

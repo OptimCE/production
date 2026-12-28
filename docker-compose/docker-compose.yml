@@ -1299,9 +1299,14 @@ services:
       - LOGGING_TRACES_URL=${LOGGING_TRACES_URL}
       - LOGGING_LOGS_URL=${LOGGING_LOGS_URL}
       - LOGGING_METRICS_URL=${LOGGING_METRICS_URL}
+      # What each regulator calls a standard key and how it is computed. The worker
+      # refuses to start without the file: the mount below is mandatory.
+      - KEY_RULES_CONFIG_PATH=/app/reference/key-rules.json
       - OMP_NUM_THREADS=1
       - OPENBLAS_NUM_THREADS=1
       - MKL_NUM_THREADS=1
+    volumes:
+      - ./reference:/app/reference:ro
     networks:
       - crm
       - database
@@ -1424,9 +1429,14 @@ services:
       - LOGGING_TRACES_URL=${LOGGING_TRACES_URL}
       - LOGGING_LOGS_URL=${LOGGING_LOGS_URL}
       - LOGGING_METRICS_URL=${LOGGING_METRICS_URL}
+      # What each regulator calls a standard key and how it is computed. The worker
+      # refuses to start without the file: the mount below is mandatory.
+      - KEY_RULES_CONFIG_PATH=/app/reference/key-rules.json
       - OMP_NUM_THREADS=1
       - OPENBLAS_NUM_THREADS=1
       - MKL_NUM_THREADS=1
+    volumes:
+      - ./reference:/app/reference:ro
     networks:
       - crm
       - database
