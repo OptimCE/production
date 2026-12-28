@@ -46,7 +46,7 @@ as a **read-mostly** consumer. What "read-mostly" means is enforced by
 | role | on `crm_db` |
 |---|---|
 | `crm_svc` | owner — everything |
-| `allocation_key_svc` | SELECT all; INSERT `audit_log`, `allocation_key`, `iteration`, `consumer` |
+| `allocation_key_svc` | SELECT all; INSERT `audit_log` |
 | `simulation_key_svc` | SELECT all; INSERT `audit_log` |
 | `news_board_svc` | SELECT all; INSERT `audit_log`, `notification`, `outbound_message` |
 | `billing_svc` | SELECT all; INSERT `audit_log`, `notification`, `outbound_message` |

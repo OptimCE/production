@@ -8,6 +8,224 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed (the release of 2026-12-28: optional fields, past dates, date corrections, consumption files)
+
+Every image below is a floating `:main` tag: nothing to bump in this repository.
+
+- **crm-backend** (API, `crm-outbox-relay`, `crm-export-worker`): a member and a meter
+  need only their core, a missing field is a warning; a record still to come can be
+  edited; meters and records can be dated in the past, and a meter can join an
+  operation as already authorised by the grid operator; a date already announced is
+  announced again with a `correction_id`; an operation's territory follows its type;
+  ORES's monthly files import; `POST /sharing_operations/consumptions/normalize`; the
+  conformity of allocation keys (entry below). `GET /meters?located=false` no longer
+  lists the meters of other communities.
+- **administrative-document** (API and worker, always together): a meter's moves are
+  filed as the CRM makes them, a corrected date gets a corrective draft and a deferred
+  change stays deferred, one row per stay in the CRM's `regulatory_link_status`, and
+  its audit lines wait in a local outbox until they reach the CRM; `key_description/v2`
+  (entry below). Its own CHANGELOG lists what an operator may meet afterwards.
+- **simulation-key, allocation-key-generation** (API and worker): a column mapping for
+  uploaded files and coded file errors; standard keys (entry below).
+- **crm-frontend**: the screens of all the above, and `/email/logo.png`, the logo the
+  emails show.
+- **notification-dispatch**: the Brevo suppression list stays current after the first
+  pass; OptimCE's logo and green in every email.
+
+Databases:
+
+- optimce-migrator `optimce-crm` **23 to 28**: the territory (23), the suppression list
+  repaired (24, data only), optional member fields (25) and meter fields (26), one row
+  per stay in `regulatory_link_status` with a four-column unique key and the alignment
+  of `meter_data` kept to the stay (27), `audit_log.idempotency_key` (28). Each takes a
+  5 s `lock_timeout`. Also `administrative-document` **7 and 8**, `simulation-key`
+  **3 and 4**, `allocation-key` **4**.
+- `schemas/crm_db.sql` (crm-backend's `init.sql`), `administrative_document_local.sql`,
+  `simulation_key_local.sql` and `allocation_key_local.sql` re-vendored. They serve a
+  fresh install only.
+- `postgres/verify/`: the annexe writes an audit entry twice with one idempotency key
+  and gets one row; it upserts its episode on the four-column key; `episode_no` is
+  among the columns it may not rewrite. No grant changes in this part.
+
+**Before the deploy**, read only, from the root of the repository:
+
+```bash
+DC="docker compose -f docker-compose/docker-compose.yml --env-file docker-compose/.env --profile backend"
+$DC exec -T postgres psql -U postgres -d crm_db < docker-compose/postgres/verify/key-conformity-survey.sql
+# Operations of type 1 or 2 already on several communes: they stay as they are, and
+# the rule applies only when their territory is edited.
+$DC exec -T postgres psql -U postgres -d crm_db -c "SELECT so.id, so.name, so.type, count(*) FROM sharing_operation so JOIN sharing_operation_municipality som ON som.id_sharing_operation = so.id WHERE so.type IN (1, 2) GROUP BY so.id HAVING count(*) > 1"
+# Starting states nobody has answered yet (the new annexe takes their photo again):
+$DC exec -T postgres psql -U postgres -d administrative_document_local -c "SELECT id_community, baseline_json->>'on' FROM module_activation WHERE disabled_at IS NULL AND baseline_json IS NOT NULL AND baseline_confirmed_at IS NULL"
+```
+
+**Order.** `$DC` as above. No `./docker-stack.sh start`, `restart` nor `migrate` before
+step 11: `start` and `restart` pull and start every image at once, and all three run
+`postgres-init`, which must come last (it withdraws a privilege the allocation-key-generation
+of before still uses). This order replaces the separate orders of the two entries below,
+which ship in this release.
+
+1. Bring this repository's changes to the host (`git pull`, or by hand). Keep the images
+   that run today under a tag of their own, for a rollback (the tags pulled are floating):
+   `for i in crm-backend:main crm-frontend:main administrative-document:main-prod administrative-document:main-worker allocation-key-generation:main-prod allocation-key-generation:main-worker allocation-key-simulation:main-prod allocation-key-simulation:main-worker notification-dispatch:main-worker migrator:main; do docker tag ghcr.io/optimce/$i ghcr.io/optimce/$i-before-2026-12-28; done`
+   (`crm-backend:main` becomes `crm-backend:main-before-2026-12-28`, and so on), then
+   `./docker-stack.sh pull` (it stops nothing).
+2. Upload `key_description/v2`: `$DC run --rm --no-deps minio-init`; its output must
+   name both files of `v2`.
+3. Stop the administrative annexe: `$DC stop administrative-document administrative-document-worker`.
+   The core's events wait in the durable stream. **From here, no annexe of before may
+   run**: once migration 27 has given `regulatory_link_status` its four-column key, every
+   badge write of the old annexe fails.
+4. Migrator, all databases, without `postgres-init`:
+   `$DC --profile migration run --rm --no-deps optimce-migrator --dry-run` must list
+   exactly crm 23 to 28, administrative-document 7 and 8, simulation-key 3 and 4,
+   allocation-key 4; then the same command without `--dry-run`. A `lock timeout` stops
+   one database after the versions before it: run it again.
+5. administrative-document, API and worker together:
+   `$DC up -d --no-deps administrative-document administrative-document-worker`.
+6. crm-backend: `$DC up -d --no-deps crm-backend crm-outbox-relay crm-export-worker`, then
+   `$DC exec -T reverse-proxy nginx -s reload` (nginx resolves crm-backend once).
+7. The key services: `$DC up -d --no-deps simulation-key simulation-key-worker allocation-key-generation allocation-key-generation-worker`.
+8. The gateway: `$DC --profile init run --rm -T krakend-config`. The new
+   `docker-compose/krakend_config/krakend.json` must name
+   `/sharing_operations/consumptions/normalize`, `/keys/conformity` and
+   `/generation/generation/{p1}`, and no longer `/generation/save` (if not, GitHub Pages
+   still serves an older swagger: wait, run it again). Then
+   `$DC exec -T krakend krakend check -t -c /etc/krakend/krakend.json && $DC restart krakend`.
+9. crm-frontend: `$DC --profile frontend up -d --no-deps crm-frontend`, then the nginx
+   reload of step 6. Between steps 7 and 9 the frontend of before cannot save a
+   generated key (the new allocation-key-generation no longer does it): keep that
+   window short.
+10. notification-dispatch, after the frontend that serves its logo:
+    `$DC up -d --no-deps notification-dispatch`.
+11. `$DC run --rm postgres-init`, then `./docker-stack.sh verify` (0 failed).
+
+Afterwards:
+
+```bash
+$DC exec -T postgres psql -U postgres -d crm_db -c "SELECT max(version) FROM schema_version"          # 28
+$DC exec -T postgres psql -U postgres -d crm_db -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'uq_regulatory_link_episode'"   # four columns
+$DC exec -T postgres psql -U postgres -d administrative_document_local -c "SELECT max(version) FROM schema_version"   # 8
+$DC exec -T postgres psql -U postgres -d administrative_document_local -c "SELECT count(*), min(occurred_at) FROM audit_outbox"   # 0, or a line of the last seconds
+```
+
+Events the old annexe refused while a community had turned the module off and on
+before answering its starting state are on the DLQ: the new annexe takes them, replay
+them in order.
+
+**Rollback.** Every migration is additive and the images of before run on the new
+schema, but for three things:
+
+- The administrative annexe of before cannot write on the four-column key. While no row
+  has `episode_no > 1` (`SELECT count(*) FROM regulatory_link_status WHERE episode_no > 1`),
+  put the three-column key back, as `crm_svc`:
+  `ALTER TABLE regulatory_link_status DROP CONSTRAINT uq_regulatory_link_episode, ADD CONSTRAINT uq_regulatory_link_episode UNIQUE (id_dossier_origin, subject_type, subject_ref)`;
+  and in `administrative_document_local`, remove the steps of the starting states nobody
+  answered, which it does not know: `DELETE FROM change WHERE status = 1 AND payload_json ? 'baseline'`.
+  With migration 7 in force, it also fails a key description with a pro rata consumer.
+- The allocation-key-generation of before saves the keys it generates itself: give
+  `allocation_key_svc` back INSERT on `allocation_key`, `iteration` and `consumer`, as
+  `crm_svc`, and leave `postgres-init` alone until the new image is back.
+- The crm-backend of before answers 500 on a member or a meter recorded since without
+  an address.
+
+Then, for each service to roll back, put its old image back under the tag the compose
+file names and recreate it, without pulling: for instance
+`docker tag ghcr.io/optimce/crm-backend:main-before-2026-12-28 ghcr.io/optimce/crm-backend:main`,
+then `$DC up -d --no-deps crm-backend crm-outbox-relay crm-export-worker`.
+
+### Fixed (« -100 % » in the key description)
+
+- **`key_description/v2`** vendored into `document-templates/administrative-document/`,
+  byte-identical to the submodule's; `v1` stays, for the pieces already sent. A
+  consumer served pro rata reads « Dynamique au prorata » where v1 printed « -100 % »,
+  and an iteration shows the share of the injection still available that it hands out.
+- **Order of the rollout.** The new administrative-document API sends that word, and v1
+  formats every part as a number: on v1, generating a key description with a pro rata
+  consumer **fails**. No `start` nor `restart` before step 2: both pull the new image
+  and start it, and neither migrates.
+
+  ```bash
+  DC="docker compose -f docker-compose/docker-compose.yml --env-file docker-compose/.env --profile backend"
+  ```
+
+  1. Bring the two files of `key_description/v2` to the host (`git pull`, or by hand) and
+     check them: `sha256sum` gives `c6e8fa90…` for `manifest.json`, `594e4842…` for
+     `template.html`. Upload the bundle: `$DC run --rm --no-deps minio-init`. It exits 0
+     even when a copy fails: its output must name both files.
+  2. Migrator, administrative-document **v7**. It closes v1, opens v2 and moves the pieces
+     not sent yet to v2; a sent piece keeps v1. It creates no object, so no grant to
+     re-converge, and it can run alone:
+     `$DC --profile migration pull optimce-migrator`, then
+     `$DC --profile migration run --rm --no-deps optimce-migrator --database administrative-document`.
+  3. **Right after**, the new API: `$DC pull administrative-document`, then
+     `$DC up -d --no-deps administrative-document`. Between 2 and 3, v2 refuses the
+     « -100 » the old API still sends for a pro rata consumer.
+- A draft generated before still prints « -100 % », and so would its final version, which
+  reuses the draft's data: regenerate it.
+
+### Added (whether an allocation key is standard)
+
+- **`docker-compose/reference/key-rules.json`**, the regulators' rules about
+  allocation keys, copied from the monorepo. crm-backend and the two key workers
+  read it, and **none of the three starts without it**. The workers get the
+  `./reference` mount and `KEY_RULES_CONFIG_PATH`; crm-backend finds the file
+  beside `regulators.json`.
+- `allocation_key_svc` loses INSERT on `allocation_key`, `iteration` and
+  `consumer`: a generated key is now saved by crm-backend, which evaluates it.
+- **Order of the rollout.** Before anything: read-only, evaluate the existing keys
+  (`docker-compose/postgres/verify/key-conformity-survey.sql`).
+  `postgres-init` must run LAST: it withdraws the write privilege the old
+  allocation-key-generation still uses. `./docker-stack.sh migrate`, `start` and
+  `restart` all run it, so none of them before step 6: until crm-backend and
+  crm-frontend are up to date, saving a generated key would fail (nothing else would).
+  `migrate --dry-run` runs it too with the `docker-stack.sh` of before this release
+  (see « `migrate --dry-run` » below).
+  `$DC` is the shortcut defined in the `key_description/v2` entry above.
+  1. `git pull` brings `key-rules.json`.
+  2. Migrator, simulation-key **v3 and v4** and allocation-key **v4**. They create no
+     table, so there is no grant to re-converge, and the migrator runs alone:
+     `$DC --profile migration pull optimce-migrator`, then
+     `$DC --profile migration run --rm --no-deps optimce-migrator --database simulation-key`
+     and the same with `--database allocation-key`. To see what is pending first, add
+     `--dry-run` to that command. The images running today ignore the new columns; the
+     new ones fail without them.
+  3. crm-backend, then the gateway configuration (`POST /keys/conformity`,
+     `GET /keys/conformity/rules`, no more `POST /generation/save`).
+  4. crm-frontend: it saves a generated key through crm-backend.
+  5. simulation-key and allocation-key-generation, API and worker. Steps 3 to 5 restart
+     services one at a time: `$DC pull <service>`, then `$DC up -d --no-deps <service>`.
+  6. Last, `$DC run --rm postgres-init`, which withdraws the write privilege, then
+     `./docker-stack.sh verify`.
+- The figures of a new simulation change for a key that uses the pro rata after the
+  first iteration, or whose first iteration hands out less than 100 %. Results
+  already stored are unchanged, and the app says how they were computed.
+
+### Fixed (`migrate --dry-run` changes nothing)
+
+- **`./docker-stack.sh migrate --dry-run`** (and `docker-stack.bat`) ran `postgres-init`
+  again before its report: `compose run` starts the finished one-shots the migrator
+  depends on. A report could therefore change the grants. It now runs with `--no-deps`.
+  Postgres must already be up, as every runbook here has it; if it is not, the report
+  fails, says so and starts nothing. `migrate` itself is unchanged.
+
+### Fixed ("forgot password")
+
+- **Users can reset their password.** The switch was off on the live realm: the
+  realm template turned it on in July, after the realm was created, and an
+  import skips an existing realm. `keycloak-realm-sync` now writes Keycloak's
+  SMTP server and the switch from the new `KEYCLOAK_SMTP_*` keys. **Add them to
+  `.env`** (README, "Forgot password": Brevo's SMTP relay, an SMTP key, not the
+  API key), then run `./docker-stack.sh sync-realm`. Without them nothing changes.
+  With them, linking a social account to an existing one goes through an emailed
+  link instead of that account's password.
+- **Keycloak's emails look like the app's.** Theme v0.1.0 → **v0.2.0**, which
+  adds an email theme. `keycloak-optimce-theme` must declare it when it rewrites
+  `META-INF/keycloak-themes.json` (`"types":["login","email"]`), or Keycloak
+  ignores it. Rollout: run that one-shot, restart Keycloak, `sync-realm`.
+  The app's emails get the same logo and green with the next notification-dispatch
+  image. Their logo is `<DOMAIN>/email/logo.png`: deploy crm-frontend first.
+
 ### Removed (the pre-consolidation volumes)
 
 - The declarations of `crm_db_data`, `allocation_key_db_data`,
@@ -17,6 +235,21 @@ and this project adheres to
   so they could no longer roll anything back. Removing a declaration does not
   delete the volume: on a host that still has them, archive them first, then
   `docker volume rm docker-compose_<name>`.
+
+### Added (a rate limit on password reset emails)
+
+- **nginx, Keycloak's "forgot password" form:** ten resets at once per client
+  address, then one a minute, answered **429** beyond. Each one sends a real email
+  through the Brevo account of the notifications, and the form is public. Only the
+  `POST` of `/keycloak/realms/<realm>/login-actions/reset-credentials` is counted,
+  the one request that sends (checked on Keycloak 26.8.2). The login page, its
+  assets, the tokens and opening the form are not limited.
+- It slows one address down to about 1 400 emails a day; it does not stop a flood
+  from many addresses.
+- **Before relying on it, check the address nginx sees**, as for the API limit
+  below: if every client shows up with one 172.x address, ten resets and then one a
+  minute is the whole platform's allowance. Rollout: re-run `nginx-config`, then
+  `nginx -t` and `nginx -s reload` in the reverse proxy.
 
 ### Changed (Keycloak 26.8.2; optional social login)
 

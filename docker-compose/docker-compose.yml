@@ -250,7 +250,7 @@ services:
         WORK=$$(mktemp -d)
         JAR=/data/keycloak-theme-for-kc-all-other-versions.jar
         curl -fsSL \
-          https://github.com/OptimCE/optimce-keycloak-theme/releases/download/v0.1.0/keycloak-theme-for-kc-all-other-versions.jar \
+          https://github.com/OptimCE/optimce-keycloak-theme/releases/download/v0.2.0/keycloak-theme-for-kc-all-other-versions.jar \
           -o "$$WORK/src.jar"
         mkdir -p "$$WORK/unpacked"
         cd "$$WORK/unpacked"
@@ -259,7 +259,7 @@ services:
           mv theme/keycloakify-starter theme/optimce
         fi
         mkdir -p META-INF
-        echo '{"themes":[{"name":"optimce","types":["login"]}]}' > META-INF/keycloak-themes.json
+        echo '{"themes":[{"name":"optimce","types":["login","email"]}]}' > META-INF/keycloak-themes.json
         rm -f "$$JAR"
         zip -r "$$JAR" META-INF theme >/dev/null
         rm -rf "$$WORK"
@@ -1299,9 +1299,14 @@ services:
       - LOGGING_TRACES_URL=${LOGGING_TRACES_URL}
       - LOGGING_LOGS_URL=${LOGGING_LOGS_URL}
       - LOGGING_METRICS_URL=${LOGGING_METRICS_URL}
+      # What each regulator calls a standard key and how it is computed. The worker
+      # refuses to start without the file: the mount below is mandatory.
+      - KEY_RULES_CONFIG_PATH=/app/reference/key-rules.json
       - OMP_NUM_THREADS=1
       - OPENBLAS_NUM_THREADS=1
       - MKL_NUM_THREADS=1
+    volumes:
+      - ./reference:/app/reference:ro
     networks:
       - crm
       - database
@@ -1424,9 +1429,14 @@ services:
       - LOGGING_TRACES_URL=${LOGGING_TRACES_URL}
       - LOGGING_LOGS_URL=${LOGGING_LOGS_URL}
       - LOGGING_METRICS_URL=${LOGGING_METRICS_URL}
+      # What each regulator calls a standard key and how it is computed. The worker
+      # refuses to start without the file: the mount below is mandatory.
+      - KEY_RULES_CONFIG_PATH=/app/reference/key-rules.json
       - OMP_NUM_THREADS=1
       - OPENBLAS_NUM_THREADS=1
       - MKL_NUM_THREADS=1
+    volumes:
+      - ./reference:/app/reference:ro
     networks:
       - crm
       - database

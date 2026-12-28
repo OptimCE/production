@@ -91,9 +91,9 @@ them into their final form (`prod-config.json`, `config.json`,
 ./docker-stack.sh restart         # Pull, stop, start (triggers automatic backup)
 ./docker-stack.sh pull            # Pull every image, the migrator's included; stops nothing
 ./docker-stack.sh migrate         # Apply pending migrations, then re-converge grants
-./docker-stack.sh migrate --dry-run  # Report what is pending, change nothing
+./docker-stack.sh migrate --dry-run  # Report what is pending, change nothing (Postgres must be up)
 ./docker-stack.sh verify          # Prove database isolation and the CRM grants
-./docker-stack.sh sync-realm      # Apply the kc-admin-api scope + social login providers to the live realm
+./docker-stack.sh sync-realm      # Apply the kc-admin-api scope + social login providers + SMTP to the live realm
 ./docker-stack.sh survey-ean      # Report stored EANs that are not 18 digits (read-only)
 ./docker-stack.sh mqtt-cert       # Issue the MQTT broker's certificate, once (needs its DNS record)
 ./docker-stack.sh renew-certs     # Renew every certificate due; reload nginx and the broker (cron)
@@ -141,7 +141,7 @@ The `migration` profile must be combined with `backend`, since the migrator depe
 
 ```bash
 docker compose --profile backend --profile migration pull optimce-migrator
-docker compose --profile backend --profile migration run --rm optimce-migrator --dry-run
+docker compose --profile backend --profile migration run --rm --no-deps optimce-migrator --dry-run   # with --dry-run: stops here
 docker compose --profile backend --profile migration run --rm optimce-migrator
 docker compose --profile backend run --rm postgres-init
 ```
@@ -397,11 +397,41 @@ needs, idempotently:
 - the realm's display name, "OptimCE", only when it has none: Keycloak
   otherwise titles every login page and email with the technical name
   `optimce-realm`. A name set in the console is kept.
+- Keycloak's SMTP server and the "forgot password" switch, from the
+  `KEYCLOAK_SMTP_*` keys in `.env` (next section).
 
 It logs in as a **master** realm administrator: `admin` with
 `KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD` by default, or
 `KEYCLOAK_SYNC_ADMIN_USERNAME` / `KEYCLOAK_SYNC_ADMIN_PASSWORD`. A failure is
 reported and `start` exits non-zero, after everything else is up.
+
+### Forgot password (Keycloak's own email)
+
+Keycloak sends its emails itself and speaks SMTP only: the transport of
+notification-dispatch, Brevo's API key included, does not reach it. It goes
+through **Brevo's SMTP relay**, with the same sender (`EMAIL_FROM_ADDRESS`,
+`EMAIL_FROM_NAME`, `EMAIL_REPLY_TO`):
+
+```env
+KEYCLOAK_SMTP_HOST=smtp-relay.brevo.com
+KEYCLOAK_SMTP_PORT=587
+KEYCLOAK_SMTP_USERNAME=<SMTP login>
+KEYCLOAK_SMTP_PASSWORD=<SMTP key>
+KEYCLOAK_SMTP_STARTTLS=true
+```
+
+The login and the key are in Brevo, "SMTP & API", tab SMTP. The API key
+(`BREVO_API_KEY`) is another credential, which the relay refuses. If IP blocking
+is on for SMTP keys (Security, Authorized IPs), authorize this server first.
+
+Then `./docker-stack.sh sync-realm`: no restart. The sync writes the server and
+turns the switch on, at every start, so a change made in the console under Email
+is overwritten. With `KEYCLOAK_SMTP_HOST` empty it leaves both as they are. It
+does not send anything: request a reset for your own account to check.
+
+The emails use the `optimce` email theme, in the theme jar since v0.2.0; the
+sync selects it on a realm that has none. With an older jar, Keycloak logs
+`Failed to find EMAIL theme optimce` and sends its default email.
 
 ### Social login (optional)
 
@@ -416,8 +446,9 @@ https://<your domain>/keycloak/realms/optimce-realm/broker/<google|microsoft|fac
 
 Then `./docker-stack.sh sync-realm`. Emptying both values disables the provider
 (it is never deleted, so the accounts linked to it survive). A social sign-in
-whose email matches an existing account is only linked after the user enters
-that account's password. Google addresses are trusted as verified; Microsoft and
+whose email matches an existing account is only linked after the user follows a
+link sent to that address (or, while Keycloak has no SMTP server, enters that
+account's password). Google addresses are trusted as verified; Microsoft and
 Facebook addresses are not.
 
 Step-up logins (document signing, data export) go back through the provider for
@@ -444,7 +475,7 @@ only way back is the dump taken before.
    answer 200):
 
    ```bash
-   curl -fsIL -o /dev/null -w '%{http_code}\n' https://github.com/OptimCE/optimce-keycloak-theme/releases/download/v0.1.0/keycloak-theme-for-kc-all-other-versions.jar
+   curl -fsIL -o /dev/null -w '%{http_code}\n' https://github.com/OptimCE/optimce-keycloak-theme/releases/download/v0.2.0/keycloak-theme-for-kc-all-other-versions.jar
    curl -fsIL -o /dev/null -w '%{http_code}\n' https://github.com/OptimCE/kc-groupid-mapper/releases/download/v1.0.1/kc-groupid-mapper-1.0.1.jar
    ```
 
@@ -548,6 +579,7 @@ published images, so they must be kept in sync when the corresponding service ch
 | Path | Source | Consumed by |
 |------|--------|-------------|
 | `docker-compose/reference/regulators.json` | monorepo `reference/regulators.json` | `crm-backend`, `billing`, `billing-worker` (mounted read-only at `/app/reference`) |
+| `docker-compose/reference/key-rules.json` | monorepo `reference/key-rules.json` | `crm-backend` (read beside `regulators.json`), `allocation-key-generation-worker`, `simulation-key-worker`: none of the three starts without it |
 | `docker-compose/schemas/crm_db.sql` | monorepo `crm-backend/database_script/init.sql` | `postgres-init`, applied only to an **empty** database |
 | `docker-compose/schemas/<annexe>.sql` | each annexe's `scripts/sql/schema.sql` | `postgres-init`, applied only to an **empty** database |
 | `docker-compose/document-templates/billing/` | `billing/document-templates/billing/` | seeded into the `optimce-templates` bucket by `minio-init` |
@@ -555,7 +587,7 @@ published images, so they must be kept in sync when the corresponding service ch
 | `docker-compose/schemas/live_data_local.sql` | `live-data/scripts/sql/schema.sql` | `postgres-init`, applied only to an **empty** `live_data_local` — it embodies `schema_version` 4, which the live-data image's readiness check compares against |
 | `docker-compose/minio/export/` | monorepo `minio/export/` (byte-identical, LF) | `minio-init`: the data export's `exports` bucket, lifecycle and MinIO accounts (`provision.sh`, bash) |
 | `docker-compose/mosquitto/mosquitto.conf` | monorepo `mosquitto/config/mosquitto.conf`, **except the listeners** (production adds the TLS one through `include_dir`) | `mosquitto` |
-| `docker-compose/keycloak/realm-sync/sync-realm.sh` | monorepo `keycloak/realm-sync/sync-realm.sh` (byte-identical, LF) | `keycloak-realm-sync`: the kc-admin-api scope and the social login providers on the live realm |
+| `docker-compose/keycloak/realm-sync/sync-realm.sh` | monorepo `keycloak/realm-sync/sync-realm.sh` (byte-identical, LF) | `keycloak-realm-sync`: the kc-admin-api scope, the social login providers and Keycloak's SMTP on the live realm |
 
 The files under `docker-compose/schemas/` are disaster-recovery baselines, not
 migrations: `postgres-init` applies one only when its database has no table at

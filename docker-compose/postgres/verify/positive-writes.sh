@@ -7,7 +7,7 @@
 # SAVEPOINT under a blanket `except Exception: logger.exception(...)`. A missing
 # grant therefore does NOT raise — the business transaction commits, the API
 # returns 200, and the audit trail disappears with only a log line to show for
-# it. Only allocation-key-generation's CRM domain write fails loudly.
+# it.
 #
 # So the grants must be proved POSITIVELY, per role.
 #
@@ -83,6 +83,10 @@ crm_table_exists() {
     [ "$(psql --no-psqlrc -tAq -d crm_db -c "SELECT to_regclass('public.$1') IS NOT NULL" 2>/dev/null)" = "t" ]
 }
 
+crm_column_exists() {
+    [ "$(psql --no-psqlrc -tAq -d crm_db -c "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '$1' AND column_name = '$2')" 2>/dev/null)" = "t" ]
+}
+
 skip() {
     SKIPPED=$((SKIPPED + 1))
     printf '  skip  %s\n' "$1"
@@ -124,39 +128,32 @@ VALUES (NULL, 'verify.grant', 'verify', 'verify', '0', '{}'::jsonb);
 ROLLBACK;
 SQL
     done
+
+    # crm schema v28 (optimce-migrator). After this release it is required: the
+    # new administrative-document writes its outbox with it.
+    echo '  ... and administrative_document_svc inserts an entry twice with one key:'
+    echo '  one row (ON CONFLICT reads the key, so it needs SELECT on it).'
+    if crm_column_exists audit_log idempotency_key; then
+        check administrative_document_svc 'administrative_document_svc -> audit_log (idempotency_key)' <<'SQL'
+BEGIN;
+INSERT INTO audit_log (action, source, entity_type, idempotency_key)
+VALUES ('verify.grant', 'verify', 'verify', 'verify:idempotency')
+ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING;
+INSERT INTO audit_log (action, source, entity_type, idempotency_key)
+VALUES ('verify.grant', 'verify', 'verify', 'verify:idempotency')
+ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING;
+SELECT 1 / (count(*) = 1)::int FROM audit_log WHERE idempotency_key = 'verify:idempotency';
+ROLLBACK;
+SQL
+    else
+        FAILED=$((FAILED + 1))
+        printf '  FAIL  audit_log.idempotency_key does not exist in crm_db\n'
+        printf '          optimce-migrator has not brought crm_db to v28 yet. It is NOT a\n'
+        printf '          grant problem: run the migration profile, then this again.\n'
+    fi
 else
     absent audit_log
 fi
-
-# ---------------------------------------------------------------------------
-echo
-echo 'allocation_key -> iteration -> consumer cascade — allocation_key_svc'
-echo '  (one ORM flush inserts all three, so granting only allocation_key fails'
-echo '   on the children. This ALSO proves the GENERATED ALWAYS AS IDENTITY'
-echo '   assumption in 30-crm-grants.sql: no sequence grant was issued for these'
-echo '   three, and if that assumption were wrong this is where it breaks.'
-echo '   Needs at least one community row — it is the one check that can fail'
-echo '   for a data reason rather than a grant reason.)'
-check allocation_key_svc 'allocation_key_svc -> allocation_key/iteration/consumer' <<'SQL'
-BEGIN;
-WITH c AS (SELECT id FROM community ORDER BY id LIMIT 1),
-     k AS (INSERT INTO allocation_key (name, description, id_community)
-           SELECT '_verify', '_verify', id FROM c
-           RETURNING id, id_community),
-     i AS (INSERT INTO iteration (number, energy_allocated_percentage, id_key, id_community)
-           SELECT 1, 100.0, id, id_community FROM k
-           RETURNING id, id_community)
-INSERT INTO consumer (name, energy_allocated_percentage, id_iteration, id_community)
-SELECT '_verify', 100.0, id, id_community FROM i;
--- Without this, an empty `community` table makes every INSERT above affect zero
--- rows, the statements all "succeed", and the check passes having proved nothing.
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM consumer WHERE name = '_verify') THEN
-    RAISE EXCEPTION 'nothing was inserted: crm_db has no community row, so this grant was never exercised';
-  END IF;
-END $$;
-ROLLBACK;
-SQL
 
 # ---------------------------------------------------------------------------
 # Guarded, exactly like the matching block in 30-crm-grants.sql: this production
@@ -249,9 +246,9 @@ if crm_table_exists regulatory_link_status; then
 BEGIN;
 WITH op AS (SELECT id, id_community FROM sharing_operation ORDER BY id LIMIT 1)
 INSERT INTO regulatory_link_status
-    (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, regulatory_status, valid_from)
-SELECT id_community, id, 1, '000000000000000000', -1, 2, current_date FROM op
-ON CONFLICT (id_dossier_origin, subject_type, subject_ref)
+    (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, episode_no, regulatory_status, valid_from)
+SELECT id_community, id, 1, '000000000000000000', -1, 1, 2, current_date FROM op
+ON CONFLICT (id_dossier_origin, subject_type, subject_ref, episode_no)
 DO UPDATE SET regulatory_status = EXCLUDED.regulatory_status, valid_from = EXCLUDED.valid_from,
               valid_to = EXCLUDED.valid_to, regulatory_ref = EXCLUDED.regulatory_ref;
 UPDATE regulatory_link_status SET regulatory_status = 5, valid_to = NULL, regulatory_ref = 'OPT--1'

@@ -27,7 +27,7 @@ Commands:
     pull        Pull every image, the migrator's included; stops nothing
     migrate     Apply pending database migrations, then re-converge the grants
     verify      Prove the database isolation and the CRM grant matrix
-    sync-realm  Apply the kc-admin-api scope and the social login providers
+    sync-realm  Apply the kc-admin-api scope, the social login providers and Keycloak's SMTP
                 (AUTH_IDP_* in .env) to the running Keycloak realm
     survey-ean  Report every stored EAN that is not 18 digits (read-only)
     mqtt-cert   Issue the MQTT broker's certificate (once; needs the DNS record)
@@ -444,9 +444,19 @@ migrate_stack() {
     fi
 
     if [ "$MIGRATE_DRY_RUN" = true ]; then
+        # --no-deps: without it compose starts the finished postgres-init again, and
+        # a report would change the grants (one release WITHDRAWS a privilege the
+        # old images still use). So postgres must already be up.
         echo "Reporting pending migrations (nothing will be applied)..."
+        local dry_status=0
         compose -f "$COMPOSE_FILE" --profile backend --profile migration --env-file "$ENV_FILE" \
-            run --rm optimce-migrator --dry-run
+            run --rm --no-deps optimce-migrator --dry-run || dry_status=$?
+        if [ "$dry_status" -ne 0 ]; then
+            echo
+            echo "The report FAILED (exit ${dry_status}). It starts nothing: if postgres is down,"
+            echo "start it first (compose --profile backend up -d postgres)."
+            exit "$dry_status"
+        fi
         return
     fi
 

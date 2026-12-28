@@ -7,7 +7,7 @@
 --
 -- Eight roles reach crm_db without owning it:
 --
---   allocation_key_svc          SELECT + audit + its own domain cascade
+--   allocation_key_svc          SELECT + audit
 --   simulation_key_svc          SELECT + audit
 --   news_board_svc              SELECT + audit + notifications
 --   billing_svc                 SELECT + audit + notifications
@@ -136,9 +136,16 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO
 --
 -- Call sites, for the record:
 --   audit_log                            core/audit_log/service.py, all six annexes
---                                        (not signature: its evidence log is its own)
---   allocation_key, iteration, consumer  one ORM flush cascades into all three
---                                        (allocation-key-generation only)
+--                                        (not signature: its evidence log is its own).
+--                                        An entry that may be retried carries an
+--                                        idempotency_key and is inserted with
+--                                        ON CONFLICT (idempotency_key) ... DO NOTHING
+--                                        (administrative-document's outbox, crm schema
+--                                        v28+). That reads the column, so it needs
+--                                        SELECT on it besides INSERT: the blanket
+--                                        SELECT above gives it. Were that SELECT ever
+--                                        narrowed, keep
+--                                        GRANT SELECT (idempotency_key) ON audit_log.
 --   notification, outbound_message       core/notifications/, producers only
 --                                        (signature since 2026-11-03: invitations,
 --                                        reminders, completions)
@@ -151,8 +158,10 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO
 --                                        Without them every effect write is
 --                                        refused and procedures never go in force.
 --                                        The episode's identity (community,
---                                        operation, subject, dossier of origin)
---                                        stays unwritable. GENERATED ALWAYS AS
+--                                        operation, subject, dossier of origin,
+--                                        number of the stay: episode_no, crm schema
+--                                        v27+, set by the INSERT only) stays
+--                                        unwritable. GENERATED ALWAYS AS
 --                                        IDENTITY: no sequence grant. The trigger
 --                                        that aligns meter_data is SECURITY
 --                                        DEFINER, so no meter_data grant either.
@@ -175,9 +184,6 @@ DECLARE
 BEGIN
     FOR g IN SELECT * FROM (VALUES
             ('audit_log',         'audit_log_id_seq',        'INSERT', ANNEXES,              true),
-            ('allocation_key',    NULL,                      'INSERT', 'allocation_key_svc', true),
-            ('iteration',         NULL,                      'INSERT', 'allocation_key_svc', true),
-            ('consumer',          NULL,                      'INSERT', 'allocation_key_svc', true),
             ('notification',      'notification_id_seq',     'INSERT', PRODUCERS,            false),
             ('outbound_message',  'outbound_message_id_seq', 'INSERT', PRODUCERS,            false),
             ('outbound_message',  NULL,                      'UPDATE', DISPATCH,             false),
@@ -216,6 +222,17 @@ BEGIN
     END IF;
 END $$;
 
+-- allocation-key-generation wrote the keys it generated until 2026-12. They are now
+-- saved by crm-backend (POST /keys), which evaluates them as any other key, so no
+-- annexe writes a key any more. REVOKE, not just a missing GRANT: the privilege is
+-- already in the databases provisioned before. Idempotent.
+DO $$
+BEGIN
+    IF to_regclass('public.allocation_key') IS NOT NULL THEN
+        REVOKE INSERT ON allocation_key, iteration, consumer FROM allocation_key_svc;
+    END IF;
+END $$;
+
 RESET ROLE;
 
 -- ---------------------------------------------------------------------------
@@ -229,7 +246,7 @@ RESET ROLE;
 --   * notification_dispatch_svc never inserts a notification, never inserts an
 --     outbound_message, and never writes an audit row. It owns the delivery
 --     loop and the bounce record, nothing else.
---   * No INSERT on community, app_user, member, meter, meter_data, document,
+--   * No INSERT on allocation_key, community, app_user, member, meter, meter_data, document,
 --     sharing_operation, municipality, ... for anyone but crm_svc.
 --   * signature_svc writes no audit row and no domain row: its CRM writes are
 --     notifications only.

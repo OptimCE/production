@@ -116,7 +116,7 @@ Das `migration`-Profil muss mit `backend` kombiniert werden, da der Migrator von
 `postgres` abhängt:
 
 ```bash
-docker compose --profile backend --profile migration run --rm optimce-migrator --dry-run
+docker compose --profile backend --profile migration run --rm --no-deps optimce-migrator --dry-run
 docker compose --profile backend --profile migration run --rm optimce-migrator
 ```
 
